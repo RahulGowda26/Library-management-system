@@ -212,3 +212,4 @@ npm test
 ## Important deployment notes
 
 This is a local/college-project starting point, not a hardened public deployment. Before exposing it to the internet, add staff authentication and role permissions, CSRF protection, HTTPS, request rate limits, secure session handling, audit access controls, and automated database backups. Do not make the database publicly accessible.
+# Fieldnote
