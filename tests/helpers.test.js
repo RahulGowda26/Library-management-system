@@ -43,3 +43,11 @@ test('fine assessment uses ₹5 per overdue day and caps at ₹500', () => {
 test('member validation requires joined date and account status', () => {
   assert.throws(() => validateMember({full_name:'Example Member',email:'member@example.com',phone_no:'9876543210',address:'Bengaluru'}), /Joined on/);
 });
+
+test('member validation requires exactly 10 digits for phone number', () => {
+  const base = {full_name:'Example Member',email:'member@example.com',address:'Bengaluru',joined_on:'2026-12-09',status:'Active'};
+  assert.throws(() => validateMember({...base, phone_no:'123456789'}), /exactly 10 digits/);
+  assert.throws(() => validateMember({...base, phone_no:'12345678901'}), /exactly 10 digits/);
+  assert.throws(() => validateMember({...base, phone_no:'98765abc10'}), /exactly 10 digits/);
+  assert.equal(validateMember({...base, phone_no:'9876543210'}).phone_no, '9876543210');
+});

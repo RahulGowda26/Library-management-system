@@ -26,6 +26,8 @@ const state = {
   fines: null,
   reservations: [],
   activity: [],
+  reports: null,
+  memberPortal: null,
   selectedIssueId: null,
   inspectorTab: 'overview',
   trendDays: 7,
@@ -45,6 +47,7 @@ const viewMeta = {
   authors: { title: 'Authors', sub: 'Author Directory' },
   fines: { title: 'Fines', sub: 'Fines Ledger' },
   reservations: { title: 'Reservations', sub: 'Holds & Pickups' },
+  reports: { title: 'Reports', sub: 'Analytics & SQL Reports' },
   activity: { title: 'Activity Log', sub: 'Desk History' }
 };
 
@@ -55,6 +58,17 @@ const money = v => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractio
 const statusPill = v => `<span class="status-pill status-${esc(String(v).toLowerCase())}">${esc(v)}</span>`;
 const empty = (title, copy) => `<div class="empty-state"><strong>${esc(title)}</strong><p>${esc(copy)}</p></div>`;
 const loanCode = id => `LN-${String(id).padStart(4, '0')}`;
+
+const isMemberRole = () => state.user?.role === 'Member';
+
+function syncRoleUI() {
+  const member = isMemberRole();
+  $$('.nav-item').forEach(btn => {
+    const v = btn.dataset.view;
+    const allowed = !member || v === 'dashboard' || v === 'catalog';
+    btn.classList.toggle('hidden', !allowed);
+  });
+}
 
 function updateGreeting() {
   const hour = new Date().getHours();
@@ -69,8 +83,9 @@ function updateGreeting() {
   }
   const profileHead = $('#profile-head');
   if (profileHead && state.user) {
-    profileHead.innerHTML = `<strong>${esc(state.user.full_name)}</strong><small>${esc(state.user.email)}</small>`;
+    profileHead.innerHTML = `<strong>${esc(state.user.full_name)}</strong><small>${esc(state.user.role || 'Librarian')} · ${esc(state.user.email)}</small>`;
   }
+  syncRoleUI();
 }
 
 function calcEstimatedFine(dueDate, asOf = today()) {
@@ -730,6 +745,60 @@ function reservationsView() {
   </div>`;
 }
 
+function reportsView() {
+  const r = state.reports || { categories: [], top_borrowers: [], fine_breakdown: [], prolific_authors: [] };
+  return `<div class="page-wrap">
+    ${heading('Reports & Analytics', 'Aggregate library statistics powered by SQL GROUP BY and HAVING queries.', `<a class="btn" href="/api/export/json">Export JSON</a><a class="btn btn-coral" href="/api/export/sql">Export SQL</a>`)}
+    <div class="analytics-row">
+      <section class="panel">
+        <div class="panel-head"><h2 class="panel-title">Category Circulation Report</h2><span class="record-count">${r.categories.length} categories</span></div>
+        <div class="table-wrap"><table><thead><tr><th>Category</th><th>Titles</th><th>Total Copies</th><th>Total Issues</th></tr></thead><tbody>
+          ${r.categories.length ? r.categories.map(c => `<tr><td><strong>${esc(c.category)}</strong></td><td>${c.title_count}</td><td>${c.total_copies}</td><td>${c.total_issues}</td></tr>`).join('') : `<tr><td colspan="4">${empty('No category data', 'Add books to populate category analytics.')}</td></tr>`}
+        </tbody></table></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2 class="panel-title">Fine Collection Summary</h2><span class="record-count">${r.fine_breakdown.length} statuses</span></div>
+        <div class="table-wrap"><table><thead><tr><th>Status</th><th>Count</th><th>Total Amount</th><th>Avg Overdue Days</th></tr></thead><tbody>
+          ${r.fine_breakdown.length ? r.fine_breakdown.map(f => `<tr><td>${statusPill(f.status)}</td><td>${f.fine_count}</td><td class="money">${money(f.total_amount)}</td><td>${f.avg_overdue_days}d</td></tr>`).join('') : `<tr><td colspan="4">${empty('No fines recorded', 'Fines appear when late returns are processed.')}</td></tr>`}
+        </tbody></table></div>
+      </section>
+    </div>
+    <section class="panel">
+      <div class="panel-head"><h2 class="panel-title">Top Borrowers Report</h2><span class="record-count">${r.top_borrowers.length} members</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Member</th><th>Status</th><th>Total Loans</th><th>Active Loans</th><th>Total Fines</th></tr></thead><tbody>
+        ${r.top_borrowers.length ? r.top_borrowers.map(m => `<tr><td><strong>${esc(m.full_name)}</strong> <span class="secondary-cell">#${m.member_id}</span></td><td>${statusPill(m.status)}</td><td>${m.total_loans}</td><td>${m.active_loans}</td><td class="money">${money(m.total_fines)}</td></tr>`).join('') : `<tr><td colspan="5">${empty('No borrowing history', 'Issue books to view borrower analytics.')}</td></tr>`}
+      </tbody></table></div>
+    </section>
+  </div>`;
+}
+
+function memberDashboardView() {
+  const p = state.memberPortal || { member: null, loans: [], reservations: [], fines: [], books: [] };
+  const activeLoans = p.loans.filter(l => !l.return_date);
+  const unpaidTotal = p.fines.filter(f => f.status === 'Unpaid').reduce((s, f) => s + Number(f.amount || 0), 0);
+  return `<div class="page-wrap">
+    ${heading('Member Dashboard', p.member ? `Member #${p.member.member_id} · Status: ${p.member.status}` : 'Browse catalog availability and track your borrowing account.')}
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-top"><div class="kpi-icon mint">📚</div><div><div class="kpi-value">${p.books.length}</div><div class="kpi-label">Catalog Titles</div></div></div><div class="kpi-foot good">Browse &amp; reserve online</div></div>
+      <div class="kpi-card"><div class="kpi-top"><div class="kpi-icon amber">⇄</div><div><div class="kpi-value">${activeLoans.length}</div><div class="kpi-label">My Active Loans</div></div></div><div class="kpi-foot muted">${p.loans.length} total loans</div></div>
+      <div class="kpi-card"><div class="kpi-top"><div class="kpi-icon mint">⚑</div><div><div class="kpi-value">${p.reservations.filter(r => r.status === 'Pending').length}</div><div class="kpi-label">Pending Holds</div></div></div><div class="kpi-foot muted">${p.reservations.length} total holds</div></div>
+      <div class="kpi-card"><div class="kpi-top"><div class="kpi-icon coral">₹</div><div><div class="kpi-value">${money(unpaidTotal)}</div><div class="kpi-label">Unpaid Fines</div></div></div><div class="kpi-foot ${unpaidTotal > 0 ? 'warn' : 'good'}">${unpaidTotal > 0 ? 'Settle at library desk' : 'All clear'}</div></div>
+    </div>
+    <section class="panel">
+      <div class="panel-head"><h2 class="panel-title">My Loans</h2><span class="record-count">${p.loans.length} records</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Book</th><th>Issued</th><th>Due Date</th><th>Returned</th><th>Status</th></tr></thead><tbody>
+        ${p.loans.length ? p.loans.map(l => `<tr><td><strong>${esc(l.book_title)}</strong><span class="secondary-cell">${esc(l.isbn)}</span></td><td>${fmtDate(l.issue_date)}</td><td>${fmtDate(l.due_date)}</td><td>${fmtDate(l.return_date)}</td><td>${statusPill(l.loan_status)}</td></tr>`).join('') : `<tr><td colspan="5">${empty('No loans yet', 'Visit the library desk or reserve an available title below.')}</td></tr>`}
+      </tbody></table></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2 class="panel-title">Available Catalog</h2><span class="record-count">${p.books.length} titles</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Title / ISBN</th><th>Authors</th><th>Category</th><th>Shelf</th><th>Availability</th><th>Action</th></tr></thead><tbody>
+        ${p.books.map(b => `<tr><td><strong>${esc(b.title)}</strong><span class="secondary-cell">${esc(b.isbn)}</span></td><td>${esc(b.authors)}</td><td>${esc(b.category)}</td><td class="mono-id">${esc(b.shelf_location)}</td><td><span class="availability ${b.available_copies <= 0 ? 'none' : ''}">${b.available_copies} / ${b.total_copies}</span></td><td><button class="text-action emerald" data-action="member-reserve" data-id="${b.book_id}">Reserve</button></td></tr>`).join('')}
+      </tbody></table></div>
+    </section>
+  </div>`;
+}
+
 function activityView() {
   return `<div class="page-wrap">
     ${heading('Activity Log', 'Chronological record of actions taken at the desk.', `<button class="btn" data-action="refresh">Refresh</button>`)}
@@ -743,13 +812,15 @@ async function renderView() {
   const page = $('#page-content');
   page.innerHTML = '<div class="loading-state">Loading library records…</div>';
   try {
-    if (state.view === 'dashboard') { await loadData(); page.innerHTML = dashboardView(); }
+    if (isMemberRole() && state.view === 'dashboard') { state.memberPortal = await api('/api/member/dashboard'); page.innerHTML = memberDashboardView(); }
+    else if (state.view === 'dashboard') { await loadData(); page.innerHTML = dashboardView(); }
     else if (state.view === 'catalog') { state.books = await api('/api/books'); page.innerHTML = catalogView(); }
     else if (state.view === 'members') { state.members = await api('/api/members'); page.innerHTML = membersView(); }
     else if (state.view === 'authors') { state.authors = await api('/api/authors'); page.innerHTML = authorsView(); }
     else if (state.view === 'circulation') { state.issues = await api('/api/issues?status=All'); updateAlertsIndicator(); page.innerHTML = circulationView(); }
     else if (state.view === 'fines') { state.fines = await api('/api/fines'); page.innerHTML = finesView(); }
     else if (state.view === 'reservations') { state.reservations = await api('/api/reservations'); page.innerHTML = reservationsView(); }
+    else if (state.view === 'reports') { state.reports = await api('/api/reports'); page.innerHTML = reportsView(); }
     else if (state.view === 'activity') { state.activity = await api('/api/activity'); page.innerHTML = activityView(); }
   } catch (error) {
     page.innerHTML = `<div class="page-wrap"><div class="panel">${empty('Could not load this section', error.message)}<div style="text-align:center;padding:0 0 24px"><button class="btn btn-coral" data-action="refresh">Try Again</button></div></div></div>`;
@@ -821,7 +892,7 @@ function newMemberModal(member = null) {
   openModal(member ? 'Edit Member' : 'Register Member', 'Member email addresses must be unique.', `<form id="member-modal-form" data-form="member" data-id="${member?.member_id || ''}" class="form-grid">
     <div class="field full"><label>Full Name</label><input name="full_name" required value="${esc(member?.full_name || '')}"></div>
     <div class="field"><label>Email Address</label><input name="email" type="email" required value="${esc(member?.email || '')}"></div>
-    <div class="field"><label>Phone Number</label><input name="phone_no" required value="${esc(member?.phone_no || '')}"></div>
+    <div class="field"><label>Phone Number</label><input name="phone_no" type="tel" inputmode="numeric" maxlength="10" minlength="10" pattern="[0-9]{10}" placeholder="10-digit mobile number" title="Enter exactly 10 digits" required value="${esc(member?.phone_no || '')}"></div>
     <div class="field full"><label>Address</label><input name="address" required value="${esc(member?.address || '')}"></div>
     <div class="field"><label>Joined On</label><input name="joined_on" type="date" required value="${esc(String(member?.joined_on || today()).slice(0, 10))}"></div>
     <div class="field"><label>Account Status</label><select name="status"><option ${!member || member.status === 'Active' ? 'selected' : ''}>Active</option><option ${member?.status === 'Suspended' ? 'selected' : ''}>Suspended</option><option ${member?.status === 'Expired' ? 'selected' : ''}>Expired</option></select></div>
@@ -1044,7 +1115,7 @@ $('#page-content').addEventListener('submit', async event => {
       toast('Book issued successfully.');
       await renderView();
     } else if (type === 'return') {
-      await api(`/api/issues/${data.issue_id}/return`, { method: 'POST', body: { return_date: data.return_date, pay_fine_now: form.elements.pay_fine_now.checked } });
+      await api(`/api/issues/${data.issue_id}/return`, { method: 'POST', body: { return_date: data.return_date, pay_fine_now: Boolean(form.elements.pay_fine_now?.checked) } });
       state.inspectorTab = 'overview';
       toast('Book return recorded.');
       await renderView();
@@ -1053,6 +1124,11 @@ $('#page-content').addEventListener('submit', async event => {
 });
 
 // Modal form submissions
+$('#modal-root').addEventListener('input', event => {
+  if (event.target.matches('input[name="phone_no"]')) {
+    event.target.value = event.target.value.replace(/\D/g, '').slice(0, 10);
+  }
+});
 $('#modal-root').addEventListener('submit', async event => {
   const form = event.target.closest('form[data-form]');
   if (!form) return;
@@ -1207,6 +1283,10 @@ $('#page-content').addEventListener('click', async event => {
         if (!confirm('Cancel this reservation?')) return;
         await api(`/api/reservations/${id}`, { method: 'PATCH', body: { status: 'Cancelled' } });
         toast('Reservation cancelled.');
+        await renderView();
+      } else if (action === 'member-reserve') {
+        await api('/api/member/reservations', { method: 'POST', body: { book_id: Number(id) } });
+        toast('Book reserved! Pick it up within 2 days.');
         await renderView();
       }
     } catch (error) { showError(error); }
@@ -1439,7 +1519,8 @@ function showAuthScreen(needsSetup = false, errorMsg = '') {
     ${errorMsg ? `<div class="auth-error">${esc(errorMsg)}</div>` : ''}
 
     <form id="auth-form" class="form-stack">
-      ${isReg ? `<div class="field"><label for="auth-name">Full Name</label><input id="auth-name" name="full_name" required placeholder="e.g. Rahul Gowda" autocomplete="name"></div>` : ''}
+      ${isReg ? `<div class="field"><label for="auth-name">Full Name</label><input id="auth-name" name="full_name" required placeholder="e.g. Rahul V P" autocomplete="name"></div>
+      <div class="field"><label for="auth-role">Account Role</label><select id="auth-role" name="role"><option value="Librarian">Librarian (Admin)</option><option value="Member">Member (User)</option></select></div>` : ''}
       <div class="field"><label for="auth-email">Email</label><input id="auth-email" name="email" type="email" required placeholder="librarian@fieldnote.org" autocomplete="email"></div>
       <div class="field"><label for="auth-password">Password</label><input id="auth-password" name="password" type="password" required minlength="6" placeholder="At least 6 characters" autocomplete="${isReg ? 'new-password' : 'current-password'}"></div>
       <button class="btn btn-coral btn-full" type="submit" id="auth-submit">${isReg ? 'Create Account & Enter Desk' : 'Sign In to Desk'}</button>
